@@ -1,43 +1,123 @@
 import { describe, expect, it } from 'vitest';
-import { activeLeader, compactSnapshot, createCluster, crashNode, deliverRpc, propose, restartNode, tick, type Rpc } from './raft';
+import {
+  activeLeader,
+  compactSnapshot,
+  createCluster,
+  crashNode,
+  deliverRpc,
+  propose,
+  restartNode,
+  tick,
+  type Rpc,
+} from './raft';
 import { createNetwork, networkStep, partition, seededRandom } from './network';
 import { verifyInvariants } from './verifier';
 function simulate(seed: number, steps: number): void {
-  const cluster = createCluster(5, { electionTimeout: 5 + seed % 5, heartbeatInterval: 1 });
-  const network = createNetwork(seed, { dropRate: (seed % 5) / 20, minLatency: 0, maxLatency: 3, reorder: seed % 2 === 0 });
+  const cluster = createCluster(5, { electionTimeout: 5 + (seed % 5), heartbeatInterval: 1 });
+  const network = createNetwork(seed, {
+    dropRate: (seed % 5) / 20,
+    minLatency: 0,
+    maxLatency: 3,
+    reorder: seed % 2 === 0,
+  });
   for (let i = 0; i < steps; i += 1) {
-    tick(cluster); networkStep(network, cluster);
-    if (i % 13 === 0) { const leader = activeLeader(cluster); if (leader) propose(cluster, leader.id, `s${seed}-${i}`); }
-    if (i % 37 === 0 && i > 0) { const id = (seed + i) % 5; if (cluster.nodes[id]?.alive && id !== activeLeader(cluster)?.id) crashNode(cluster, id); else if (cluster.nodes[id] && !cluster.nodes[id].alive) restartNode(cluster, id); }
-    expect(verifyInvariants(cluster).filter((x) => !x.passed), `seed ${seed} tick ${i}`).toEqual([]);
+    tick(cluster);
+    networkStep(network, cluster);
+    if (i % 13 === 0) {
+      const leader = activeLeader(cluster);
+      if (leader) propose(cluster, leader.id, `s${seed}-${i}`);
+    }
+    if (i % 37 === 0 && i > 0) {
+      const id = (seed + i) % 5;
+      if (cluster.nodes[id]?.alive && id !== activeLeader(cluster)?.id) crashNode(cluster, id);
+      else if (cluster.nodes[id] && !cluster.nodes[id].alive) restartNode(cluster, id);
+    }
+    expect(
+      verifyInvariants(cluster).filter((x) => !x.passed),
+      `seed ${seed} tick ${i}`,
+    ).toEqual([]);
   }
 }
 describe('Raft deterministic state machine', () => {
   it('elects, replicates, commits, and applies writes', () => {
-    const cluster = createCluster(3, { electionTimeout: 5, heartbeatInterval: 1 }); const network = createNetwork(3);
-    for (let i = 0; i < 18; i += 1) { tick(cluster); networkStep(network, cluster); }
-    const leader = activeLeader(cluster); expect(leader, JSON.stringify({ tick: cluster.tick, nodes: cluster.nodes.map((x) => ({ id: x.id, role: x.role, term: x.term, votes: [...x.votes], elapsed: x.electionElapsed })), pending: cluster.outbound, packets: network.packets })).toBeDefined(); const index = propose(cluster, leader!.id, 'hello');
-    for (let i = 0; i < 10; i += 1) { tick(cluster); networkStep(network, cluster); }
-    expect(leader?.commitIndex).toBeGreaterThanOrEqual(index); expect(verifyInvariants(cluster).every((x) => x.passed)).toBe(true);
+    const cluster = createCluster(3, { electionTimeout: 5, heartbeatInterval: 1 });
+    const network = createNetwork(3);
+    for (let i = 0; i < 18; i += 1) {
+      tick(cluster);
+      networkStep(network, cluster);
+    }
+    const leader = activeLeader(cluster);
+    expect(
+      leader,
+      JSON.stringify({
+        tick: cluster.tick,
+        nodes: cluster.nodes.map((x) => ({
+          id: x.id,
+          role: x.role,
+          term: x.term,
+          votes: [...x.votes],
+          elapsed: x.electionElapsed,
+        })),
+        pending: cluster.outbound,
+        packets: network.packets,
+      }),
+    ).toBeDefined();
+    const index = propose(cluster, leader!.id, 'hello');
+    for (let i = 0; i < 10; i += 1) {
+      tick(cluster);
+      networkStep(network, cluster);
+    }
+    expect(leader?.commitIndex).toBeGreaterThanOrEqual(index);
+    expect(verifyInvariants(cluster).every((x) => x.passed)).toBe(true);
   });
   it('rejects malformed sizes, invalid snapshot, and non-leader proposals', () => {
-    expect(() => createCluster(0)).toThrow(RangeError); const cluster = createCluster(1);
-    expect(() => propose(cluster, 0, 'x')).toThrow('target is not an active leader'); expect(() => compactSnapshot(cluster.nodes[0]!, 1)).toThrow(RangeError);
+    expect(() => createCluster(0)).toThrow(RangeError);
+    const cluster = createCluster(1);
+    expect(() => propose(cluster, 0, 'x')).toThrow('target is not an active leader');
+    expect(() => compactSnapshot(cluster.nodes[0]!, 1)).toThrow(RangeError);
   });
   it('maintains monotonically increasing terms when processing stale and newer RPCs', () => {
-    const cluster = createCluster(2); const n = cluster.nodes[1]!;
-    const rpc: Rpc = { kind: 'vote', from: 0, to: 1, term: 4, lastIndex: 0, lastTerm: 0 }; deliverRpc(cluster, rpc); expect(n.term).toBe(4);
-    deliverRpc(cluster, { ...rpc, term: 2 }); expect(n.term).toBe(4);
+    const cluster = createCluster(2);
+    const n = cluster.nodes[1]!;
+    const rpc: Rpc = { kind: 'vote', from: 0, to: 1, term: 4, lastIndex: 0, lastTerm: 0 };
+    deliverRpc(cluster, rpc);
+    expect(n.term).toBe(4);
+    deliverRpc(cluster, { ...rpc, term: 2 });
+    expect(n.term).toBe(4);
   });
   it('compacts only committed entries and retains later entries', () => {
-    const cluster = createCluster(1); const n = cluster.nodes[0]!; n.role = 'leader'; n.term = 1;
-    propose(cluster, 0, 'a'); propose(cluster, 0, 'b'); n.commitIndex = 2; compactSnapshot(n, 1);
-    expect(n.snapshot).toEqual({ index: 1, term: 1 }); expect(n.log.map((x) => x.command)).toEqual(['b']);
+    const cluster = createCluster(1);
+    const n = cluster.nodes[0]!;
+    n.role = 'leader';
+    n.term = 1;
+    propose(cluster, 0, 'a');
+    propose(cluster, 0, 'b');
+    n.commitIndex = 2;
+    compactSnapshot(n, 1);
+    expect(n.snapshot).toEqual({ index: 1, term: 1 });
+    expect(n.log.map((x) => x.command)).toEqual(['b']);
   });
-  it.each(Array.from({ length: 126 }, (_, i) => i + 1))('seeded chaos run %i maintains safety', (seed) => { simulate(seed, 30); });
+  it.each(Array.from({ length: 126 }, (_, i) => i + 1))(
+    'seeded chaos run %i maintains safety',
+    (seed) => {
+      simulate(seed, 30);
+    },
+  );
   it('provides deterministic random and symmetric partition membership', () => {
-    const a = seededRandom(44); const b = seededRandom(44); expect(Array.from({ length: 5 }, a)).toEqual(Array.from({ length: 5 }, b));
-    const network = createNetwork(1); const connected = partition(network, [[0, 1], [2, 3]]); expect(connected(0, 1)).toBe(true); expect(connected(0, 2)).toBe(false); expect(connected(8, 9)).toBe(false);
+    const a = seededRandom(44);
+    const b = seededRandom(44);
+    expect(Array.from({ length: 5 }, a)).toEqual(Array.from({ length: 5 }, b));
+    const network = createNetwork(1);
+    const connected = partition(network, [
+      [0, 1],
+      [2, 3],
+    ]);
+    expect(connected(0, 1)).toBe(true);
+    expect(connected(0, 2)).toBe(false);
+    expect(connected(8, 9)).toBe(false);
   });
-  it('rejects invalid network settings', () => { expect(() => createNetwork(1, { dropRate: 1.1 })).toThrow(RangeError); expect(() => createNetwork(1, { minLatency: 3, maxLatency: 1 })).toThrow(RangeError); });
+  it('rejects invalid network settings', () => {
+    expect(() => createNetwork(1, { dropRate: 1.1 })).toThrow(RangeError);
+    expect(() => createNetwork(1, { minLatency: 3, maxLatency: 1 })).toThrow(RangeError);
+  });
 });
