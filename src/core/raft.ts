@@ -403,3 +403,46 @@ export function createScenarioPreset(preset: ScenarioPreset): RaftCluster {
   if (preset === 'Lagging Follower InstallSnapshot') cluster.nodes[4]!.alive = false;
   return cluster;
 }
+
+export function addNode(cluster: RaftCluster): NodeState {
+  const nextId = cluster.nodes.length;
+  const node: NodeState = {
+    id: nextId,
+    alive: true,
+    role: 'follower',
+    term: 0,
+    votedFor: null,
+    votes: new Set<number>(),
+    log: [],
+    commitIndex: 0,
+    lastApplied: 0,
+    snapshot: { index: 0, term: 0 },
+    electionElapsed: 0,
+    heartbeatElapsed: 0,
+  };
+  cluster.nodes.push(node);
+  return node;
+}
+
+export function removeNode(cluster: RaftCluster, id: number): boolean {
+  if (cluster.nodes.length <= 3) return false;
+  const node = cluster.nodes[id];
+  if (!node) return false;
+  node.alive = false;
+  node.role = 'crashed';
+  cluster.nodes = cluster.nodes
+    .filter((_, idx) => idx !== id)
+    .map((n, idx) => ({
+      ...n,
+      id: idx,
+      votes: new Set([...n.votes].filter((v) => v !== id).map((v) => (v > id ? v - 1 : v))),
+      votedFor:
+        n.votedFor === id
+          ? null
+          : n.votedFor !== null && n.votedFor > id
+            ? n.votedFor - 1
+            : n.votedFor,
+    }));
+  cluster.outbound = cluster.outbound.filter((rpc) => rpc.from !== id && rpc.to !== id);
+  return true;
+}

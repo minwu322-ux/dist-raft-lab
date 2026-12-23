@@ -22,10 +22,8 @@ export function verifyInvariants(cluster: RaftCluster): readonly InvariantResult
         shared.some((entry) =>
           left.log.some(
             (x) =>
-              x.index > entry.index &&
-              right.log.some(
-                (y) => y.index > entry.index && (x.index !== y.index || x.term !== y.term),
-              ),
+              x.index < entry.index &&
+              right.log.some((y) => y.index === x.index && y.term !== x.term),
           ),
         )
       )

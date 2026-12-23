@@ -121,3 +121,51 @@ describe('Raft deterministic state machine', () => {
     expect(() => createNetwork(1, { minLatency: 3, maxLatency: 1 })).toThrow(RangeError);
   });
 });
+
+describe('dynamic membership and 200-tick chaos fuzzing', () => {
+  it('supports adding and removing nodes while respecting minimum quorum size', async () => {
+    const { addNode, removeNode } = await import('./raft');
+    const cluster = createCluster(3);
+    expect(removeNode(cluster, 2)).toBe(false);
+    const added = addNode(cluster);
+    expect(added.id).toBe(3);
+    expect(cluster.nodes).toHaveLength(4);
+    expect(removeNode(cluster, 3)).toBe(true);
+    expect(cluster.nodes).toHaveLength(3);
+    expect(verifyInvariants(cluster).every((r) => r.passed)).toBe(true);
+  });
+
+  it('preserves all Raft safety invariants across a 200-tick chaos scenario', () => {
+    const cluster = createCluster(5, { preVote: true });
+    const net = createNetwork(2026, { minLatency: 1, maxLatency: 3, dropRate: 0.1, reorder: true });
+    const rng = seededRandom(99);
+    let groups: readonly (readonly number[])[] = [[0, 1, 2, 3, 4]];
+    for (let t = 0; t < 200; t++) {
+      if (t % 35 === 20) {
+        groups = [
+          [0, 1],
+          [2, 3, 4],
+        ];
+      } else if (t % 35 === 30) {
+        groups = [[0, 1, 2, 3, 4]];
+      }
+      if (t === 50) crashNode(cluster, 0);
+      if (t === 90) restartNode(cluster, 0);
+      const leader = activeLeader(cluster);
+      if (leader && rng() < 0.35) {
+        try {
+          propose(cluster, leader.id, `cmd-${t}`);
+        } catch {
+          // leader stepped down
+        }
+      }
+      tick(cluster);
+      networkStep(net, cluster, partition(net, groups));
+      const checks = verifyInvariants(cluster);
+      expect(
+        checks.every((c) => c.passed),
+        `tick ${t}: ${JSON.stringify(checks.filter((c) => !c.passed))}`,
+      ).toBe(true);
+    }
+  });
+});

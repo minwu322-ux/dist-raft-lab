@@ -64,15 +64,28 @@ function Icon({
   }
 }
 import { useEffect, useMemo, useState } from 'react';
-import { activeLeader, createCluster, crashNode, propose, restartNode, tick } from '../core/raft';
+import {
+  SCENARIO_PRESETS,
+  activeLeader,
+  addNode,
+  createCluster,
+  createScenarioPreset,
+  crashNode,
+  propose,
+  removeNode,
+  restartNode,
+  tick,
+  type ScenarioPreset,
+} from '../core/raft';
 import { createNetwork, networkStep, partition } from '../core/network';
 import { verifyInvariants } from '../core/verifier';
 import type { RaftCluster } from '../core/raft';
 import type { Network } from '../core/network';
 
 export default function App(): React.JSX.Element {
-  const [cluster] = useState<RaftCluster>(() => createCluster(5));
-  const [network] = useState<Network>(() =>
+  const [cluster, setCluster] = useState<RaftCluster>(() => createCluster(5));
+  const [preset, setPreset] = useState<ScenarioPreset>('Split-Brain Partition');
+  const [network, setNetwork] = useState<Network>(() =>
     createNetwork(42, { minLatency: 1, maxLatency: 3, dropRate: 0.04, reorder: true }),
   );
   const [groups, setGroups] = useState<readonly (readonly number[])[]>([[0, 1, 2, 3, 4]]);
@@ -204,9 +217,63 @@ export default function App(): React.JSX.Element {
             )}{' '}
             {groups.length === 1 ? 'Partition network' : 'Heal network'}
           </button>
+          <select
+            aria-label="Scenario preset"
+            className="secondary"
+            value={preset}
+            onChange={(e) => {
+              const p = e.target.value as ScenarioPreset;
+              setPreset(p);
+              const nextCluster = createScenarioPreset(p);
+              setCluster(nextCluster);
+              setNetwork(createNetwork(42, { minLatency: 1, maxLatency: 3, dropRate: 0.04, reorder: true }));
+              setGroups(
+                p === 'Split-Brain Partition'
+                  ? [
+                      [0, 1],
+                      [2, 3, 4],
+                    ]
+                  : [nextCluster.nodes.map((node) => node.id)],
+              );
+              setEvents((items) => [`Loaded scenario · ${p}`, ...items].slice(0, 7));
+              setRevision((x) => x + 1);
+            }}
+          >
+            {SCENARIO_PRESETS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <button
+            className="secondary"
+            onClick={() => {
+              const added = addNode(cluster);
+              setGroups([cluster.nodes.map((node) => node.id)]);
+              setEvents((items) => [`Added node N${added.id + 1}`, ...items].slice(0, 7));
+              setRevision((x) => x + 1);
+            }}
+          >
+            + Node
+          </button>
+          <button
+            className="secondary"
+            disabled={cluster.nodes.length <= 3}
+            onClick={() => {
+              const removedId = cluster.nodes.length - 1;
+              if (removeNode(cluster, removedId)) {
+                setGroups([cluster.nodes.map((node) => node.id)]);
+                setEvents((items) => [`Removed node N${removedId + 1}`, ...items].slice(0, 7));
+                setRevision((x) => x + 1);
+              }
+            }}
+          >
+            − Node
+          </button>
         </div>
         <div className="control-note">
-          <span className="signal" /> 4% packet loss <span className="divider" /> 1–3 tick latency
+          <span className="signal" /> 4% packet loss <span className="divider" /> 1–3 tick latency{' '}
+          <span className="divider" /> {cluster.outbound.length} RPCs queued
         </div>
       </div>
       <div className="layout">
