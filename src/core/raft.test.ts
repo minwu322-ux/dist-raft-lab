@@ -169,3 +169,34 @@ describe('dynamic membership and 200-tick chaos fuzzing', () => {
     }
   });
 });
+
+  it('catches up a lagging follower via InstallSnapshot RPC while keeping invariants green', () => {
+    const cluster = createCluster(5, { preVote: true });
+    const net = createNetwork(77, { minLatency: 1, maxLatency: 2, dropRate: 0 });
+    const conn = partition(net, [[0, 1, 2, 3, 4]]);
+    crashNode(cluster, 4);
+    let leader = activeLeader(cluster);
+    for (let t = 0; t < 60 && !leader; t++) {
+      tick(cluster);
+      networkStep(net, cluster, conn);
+      leader = activeLeader(cluster);
+    }
+    expect(leader).toBeDefined();
+    for (let i = 0; i < 5; i++) {
+      propose(cluster, leader!.id, `k=${i}`);
+      for (let t = 0; t < 6; t++) {
+        tick(cluster);
+        networkStep(net, cluster, conn);
+      }
+    }
+    expect(leader!.commitIndex).toBeGreaterThanOrEqual(4);
+    compactSnapshot(leader!, 4);
+    restartNode(cluster, 4);
+    for (let t = 0; t < 25; t++) {
+      tick(cluster);
+      networkStep(net, cluster, conn);
+    }
+    expect(cluster.nodes[4]!.snapshot.index).toBe(4);
+    expect(cluster.nodes[4]!.commitIndex).toBeGreaterThanOrEqual(4);
+    expect(verifyInvariants(cluster).every((r) => r.passed)).toBe(true);
+  });

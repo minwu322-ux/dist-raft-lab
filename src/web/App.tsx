@@ -430,7 +430,10 @@ export default function App(): React.JSX.Element {
                 <span className={`node-dot ${node.role}`} />
                 <b>N{node.id + 1}</b>
                 <span className="node-role">{node.role}</span>
-                <span className="mono node-term">T{node.term}</span>
+                <span className="mono node-term">
+                  T{node.term}
+                  {node.snapshot.index > 0 ? ` · S${node.snapshot.index}` : ''}
+                </span>
                 <span className="log-mini">
                   {node.log.slice(-8).map((entry) => (
                     <i key={entry.index} title={`index ${entry.index}, term ${entry.term}`} />

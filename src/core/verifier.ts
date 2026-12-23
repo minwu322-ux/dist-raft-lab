@@ -47,13 +47,15 @@ export function verifyInvariants(cluster: RaftCluster): readonly InvariantResult
   const leaderComplete = [...committedCanonical].every(([index, committed]) =>
     cluster.nodes
       .filter((n) => n.alive && n.role === 'leader' && n.term >= committed.term)
-      .every((leader) =>
-        leader.log.some(
-          (entry) =>
-            entry.index === index &&
-            entry.term === committed.term &&
-            entry.command === committed.command,
-        ),
+      .every(
+        (leader) =>
+          index <= leader.snapshot.index ||
+          leader.log.some(
+            (entry) =>
+              entry.index === index &&
+              entry.term === committed.term &&
+              entry.command === committed.command,
+          ),
       ),
   );
   return [
