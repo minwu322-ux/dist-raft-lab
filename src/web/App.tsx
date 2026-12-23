@@ -68,10 +68,12 @@ import {
   SCENARIO_PRESETS,
   activeLeader,
   addNode,
+  compactSnapshot,
   createCluster,
   createScenarioPreset,
   crashNode,
   propose,
+  readIndex,
   removeNode,
   restartNode,
   tick,
@@ -270,6 +272,39 @@ export default function App(): React.JSX.Element {
           >
             − Node
           </button>
+          <button
+            className="secondary"
+            disabled={!leader || leader.commitIndex <= leader.snapshot.index}
+            onClick={() => {
+              if (!leader) return;
+              try {
+                compactSnapshot(leader, leader.commitIndex);
+                setEvents((items) =>
+                  [`Snapshot compacted @ idx ${leader.snapshot.index} (T${leader.snapshot.term})`, ...items].slice(0, 7),
+                );
+                setRevision((x) => x + 1);
+              } catch (err) {
+                setEvents((items) => [`Snapshot skipped · ${(err as Error).message}`, ...items].slice(0, 7));
+              }
+            }}
+          >
+            Snapshot
+          </button>
+          <button
+            className="secondary"
+            disabled={!leader}
+            onClick={() => {
+              if (!leader) return;
+              try {
+                const idx = readIndex(cluster, leader.id);
+                setEvents((items) => [`ReadIndex verified @ ${idx} (quorum ok)`, ...items].slice(0, 7));
+              } catch (err) {
+                setEvents((items) => [`ReadIndex rejected · ${(err as Error).message}`, ...items].slice(0, 7));
+              }
+            }}
+          >
+            ReadIndex
+          </button>
         </div>
         <div className="control-note">
           <span className="signal" /> 4% packet loss <span className="divider" /> 1–3 tick latency{' '}
@@ -404,6 +439,15 @@ export default function App(): React.JSX.Element {
               </button>
             ))}
           </div>
+          {cluster.outbound.length > 0 && (
+            <div style={{ marginTop: 10, padding: '8px 12px', fontSize: 11, opacity: 0.85, fontFamily: 'monospace' }}>
+              <strong>Recent RPCs:</strong>{' '}
+              {cluster.outbound
+                .slice(-6)
+                .map((rpc) => `${rpc.kind} N${rpc.from + 1}→N${rpc.to + 1}(T${rpc.term})`)
+                .join(' · ')}
+            </div>
+          )}
         </section>
         <div className="right-column">
           <section className="panel invariants">
